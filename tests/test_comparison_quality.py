@@ -448,7 +448,7 @@ class TestPerFactIntegrity:
         from app.generation.models import AnswerDraft, DraftCitation, ComparableFact
         from app.retrieval.scope import QueryScope
 
-        quote = "Revenue from operations 2,55,324 2,40,893"
+        quote = "INR crore\nYear 2024-25 2023-24\nRevenue from operations 2,55,324 2,40,893"
         draft = AnswerDraft(
             answerable=True, evidence_sufficiency=0.9,
             answer="TCS revenue was 240893 crore.",
@@ -460,7 +460,7 @@ class TestPerFactIntegrity:
             )],
         )
         lookup = {"E1": _make_point("TCS", "2024-25", quote, pid=1)}
-        with pytest.raises(CitationValidationError, match="nearest the requested metric row"):
+        with pytest.raises(CitationValidationError, match="aligned with the requested metric/year"):
             _validate_comparison_citations(
                 "Compare TCS revenue from FY2023-24 to FY2024-25",
                 QueryScope(companies=("TCS",), fiscal_years=("2023-24", "2024-25")),
@@ -475,7 +475,7 @@ class TestPerFactIntegrity:
         quote = (
             "Revenue from operations for the year is as follows. "
             "Revenue from software services 1,55,395 Revenue from products 7,595 "
-            "Total revenue from operations 1,62,990 1,53,670"
+            "\nINR crore\nYear 2024-25 2023-24\nTotal revenue from operations 1,62,990 1,53,670"
         )
         draft = AnswerDraft(
             answerable=True, evidence_sufficiency=0.9,
@@ -500,7 +500,8 @@ class TestPerFactIntegrity:
         from app.generation.models import AnswerDraft, DraftCitation, ComparableFact
         from app.retrieval.scope import QueryScope
 
-        quote = "Revenue from operations 22 890,884 897,603 (₹ in millions)"
+        quote = ("INR in millions\nHeaders: Metric | Note | 2024-25 | 2023-24\n"
+                 "Row 1: Revenue from operations | 22 | 890,884 | 897,603")
         fact = ComparableFact(
             company="Wipro", fiscal_year="2024-25", metric="revenue",
             definition="consolidated revenue from operations", value_text="22,890,884",
@@ -529,9 +530,9 @@ class TestPerFactIntegrity:
 class TestEvidenceRecovery:
     def _build_scenario(self):
         tcs_point = _make_point("TCS", "2024-25",
-            "TCS consolidated revenue from operations: 2,55,324 crore", pid=1)
+            "TCS consolidated revenue from operations in FY2024-25: INR 2,55,324 crore", pid=1)
         infosys_point = _make_point("Infosys", "2024-25",
-            "Infosys consolidated revenue from operations: 1,62,990 crore", pid=2)
+            "Infosys consolidated revenue from operations in FY2024-25: INR 1,62,990 crore", pid=2)
         return tcs_point, infosys_point
 
     def _make_answer_draft(self):
@@ -546,22 +547,22 @@ class TestEvidenceRecovery:
             ),
             citations=[
                 DraftCitation(evidence_id="E1",
-                    quote="Infosys consolidated revenue from operations: 1,62,990 crore"),
+                    quote="Infosys consolidated revenue from operations in FY2024-25: INR 1,62,990 crore"),
                 DraftCitation(evidence_id="E2",
-                    quote="TCS consolidated revenue from operations: 2,55,324 crore"),
+                    quote="TCS consolidated revenue from operations in FY2024-25: INR 2,55,324 crore"),
             ],
             comparable_facts=[
                 ComparableFact(
                     company="Infosys", fiscal_year="2024-25", metric="revenue",
                     definition="consolidated revenue from operations",
                     value_text="1,62,990", unit="crore", evidence_id="E1",
-                    supporting_quote="Infosys consolidated revenue from operations: 1,62,990 crore",
+                    supporting_quote="Infosys consolidated revenue from operations in FY2024-25: INR 1,62,990 crore",
                 ),
                 ComparableFact(
                     company="TCS", fiscal_year="2024-25", metric="revenue",
                     definition="consolidated revenue from operations",
                     value_text="2,55,324", unit="crore", evidence_id="E2",
-                    supporting_quote="TCS consolidated revenue from operations: 2,55,324 crore",
+                    supporting_quote="TCS consolidated revenue from operations in FY2024-25: INR 2,55,324 crore",
                 ),
             ],
         )

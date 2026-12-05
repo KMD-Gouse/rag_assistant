@@ -27,16 +27,33 @@ def _parse_number(text: str) -> Decimal | None:
         return None
 
 
-def _normalise_unit_value(value: Decimal, unit: str) -> tuple[Decimal, str]:
-    """Normalise compatible Indian-report currency units to INR crore."""
-    lowered = unit.casefold().replace("₹", " ").replace("inr", " ").strip()
-    if "crore" in lowered:
-        return value, "₹ crore"
-    if "million" in lowered:
-        return value / Decimal("10"), "₹ crore"
-    if "billion" in lowered:
-        return value * Decimal("100"), "₹ crore"
-    return value, unit
+INR_MARKER = re.compile(r"₹|\binr\b|\bindian rupees?\b", re.I)
+FOREIGN_MARKER = re.compile(r"[$€£¥]|\b(?:usd|eur|gbp|jpy|cny|aud|cad|sgd|aed|dollars?|euros?|pounds?)\b", re.I)
+SCALE = re.compile(r"\b(crore|million|billion)s?\b", re.I)
+
+
+def inr_scale(unit: str) -> str | None:
+    """Accept only explicit INR units with one supported scale, not FX conversion."""
+    if not INR_MARKER.search(unit) or FOREIGN_MARKER.search(unit):
+        return None
+    scales = {match.group(1).casefold() for match in SCALE.finditer(unit)}
+    remainder = SCALE.sub("", INR_MARKER.sub("", unit))
+    remainder = re.sub(r"\bin\b|[().\s]", "", remainder, flags=re.I)
+    return scales.pop() if len(scales) == 1 and not remainder else None
+
+
+def _normalise_unit_value(value: Decimal, unit: str) -> tuple[Decimal, str] | None:
+    scale = inr_scale(unit)
+    if scale is not None:
+        factor = {"crore": Decimal("1"), "million": Decimal("0.1"), "billion": Decimal("100")}
+        return value * factor[scale], "₹ crore"
+    # Only these non-monetary units are supported by the comparison feature.
+    lowered = unit.strip().casefold()
+    if lowered in {"employee", "employees", "people", "headcount", "number"}:
+        return value, "employees"
+    if lowered in {"%", "percent", "percentage", "percentage points"}:
+        return value, "%"
+    return None
 
 
 def calculate_comparison(
@@ -63,17 +80,26 @@ def calculate_comparison(
         ``pct_change`` – (difference / lhs_value) × 100, rounded to 2 dp
         ``direction``  – ``"increase"`` | ``"decrease"`` | ``"unchanged"``
 
-    Returns ``None`` when either value cannot be parsed or lhs is zero
-    (to avoid division-by-zero).
+    Returns ``None`` for invalid numbers, zero base, or unsupported/ambiguous
+    units. Money requires explicit INR and scale on both sides. With no units,
+    plain numeric comparisons remain supported (e.g. employee counts).
     """
     lhs = _parse_number(lhs_text)
     rhs = _parse_number(rhs_text)
     result_unit = lhs_unit or ""
-    if lhs is None or rhs is None:
+    if lhs is None or rhs is None or FOREIGN_MARKER.search(lhs_text + " " + rhs_text):
+        return None
+    if lhs_unit is None and rhs_unit is None and INR_MARKER.search(lhs_text + " " + rhs_text):
+        return None
+    if (lhs_unit is None) != (rhs_unit is None):
         return None
     if lhs_unit is not None and rhs_unit is not None:
-        lhs, normalised_lhs_unit = _normalise_unit_value(lhs, lhs_unit)
-        rhs, normalised_rhs_unit = _normalise_unit_value(rhs, rhs_unit)
+        left = _normalise_unit_value(lhs, lhs_unit)
+        right = _normalise_unit_value(rhs, rhs_unit)
+        if left is None or right is None:
+            return None
+        lhs, normalised_lhs_unit = left
+        rhs, normalised_rhs_unit = right
         if normalised_lhs_unit.casefold() != normalised_rhs_unit.casefold():
             return None
         result_unit = normalised_lhs_unit

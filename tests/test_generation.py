@@ -123,7 +123,7 @@ def test_company_comparison_retrieves_and_cites_each_company_separately():
     )
     tcs = scoped_point(
         "tcs-revenue", "TCS", "2024-25",
-        "Consolidated revenue from operations was ₹2,55,324 crore.",
+        "Consolidated revenue from operations in FY2024-25 was ₹2,55,324 crore.",
     )
     retriever = ScopedRetriever({
         ("Infosys", "2024-25"): [infosys], ("TCS", "2024-25"): [tcs],
@@ -169,8 +169,8 @@ def test_company_comparison_recovers_currency_scale_from_report_heading():
     )
     wipro = scoped_point(
         "wipro-revenue", "Wipro", "2024-25",
-        "Consolidated Statements of Profit and Loss. Revenue from operations "
-        "890,884 897,603. (₹ in millions, except per share data).",
+        "Consolidated Statements of Profit and Loss (INR in millions).\n"
+        "Year 2024-25 2023-24\nRevenue from operations 890,884 897,603",
     )
     retriever = ScopedRetriever({
         ("Infosys", "2024-25"): [infosys], ("Wipro", "2024-25"): [wipro],
@@ -207,12 +207,13 @@ def test_company_comparison_recovers_currency_scale_from_report_heading():
 def test_company_revenue_comparison_falls_back_when_model_refuses():
     infosys = scoped_point(
         "infosys-revenue", "Infosys", "2024-25",
-        "Total revenue from operations 1,62,990 1,53,670 (In ₹ crore).",
+        "INR crore\nYear 2024-25 2023-24\nTotal revenue from operations 1,62,990 1,53,670",
     )
     wipro = scoped_point(
         "wipro-revenue", "Wipro", "2024-25",
-        "Revenue from operations 22 890,884 897,603. "
-        "Consolidated Statements of Profit and Loss (₹ in millions).",
+        "Consolidated Statements of Profit and Loss (INR in millions).\n"
+        "Headers: Metric | Note | 2024-25 | 2023-24\n"
+        "Row 1: Revenue from operations | 22 | 890,884 | 897,603",
     )
     retriever = ScopedRetriever({
         ("Infosys", "2024-25"): [infosys], ("Wipro", "2024-25"): [wipro],
@@ -380,7 +381,7 @@ def test_generic_revenue_comparison_filters_mixed_and_segment_passages():
     )
     infosys_total = scoped_point(
         "infosys-total", "Infosys", "2024-25",
-        "Total revenue from operations was ₹1,62,990 crore.",
+        "Total revenue from operations in FY2024-25 was ₹1,62,990 crore.",
     )
     tcs_segment = scoped_point(
         "tcs-segment", "TCS", "2024-25",
@@ -388,7 +389,7 @@ def test_generic_revenue_comparison_filters_mixed_and_segment_passages():
     )
     tcs_total = scoped_point(
         "tcs-total", "TCS", "2024-25",
-        "Consolidated revenue from operations was ₹2,55,324 crore.",
+        "Consolidated revenue from operations in FY2024-25 was ₹2,55,324 crore.",
     )
     retriever = ScopedRetriever({
         ("Infosys", "2024-25"): [infosys_mixed, infosys_total],

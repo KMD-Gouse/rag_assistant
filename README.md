@@ -162,6 +162,11 @@ See [the UI guide](ui/README.md) for source viewing and session behavior.
 
 ## Evaluation and results
 
+For the current application, see the [20-case practical audit](evaluation/results/current-app-audit.md)
+and [review guide](docs/current-app-evaluation.md). The audit records live API
+outcomes, citation checks, false abstentions, and provider errors separately.
+It is an assistant-reviewed practical sample, not an unseen accuracy benchmark.
+
 **These scores belong to the frozen historical baseline, not the current app.**
 The retrieval freeze used **4,083 chunks**; the current corpus and application
 have since expanded. New excerpt selection, recovery, comparisons, and follow-up
@@ -259,7 +264,8 @@ app/
   api/                Chat, history, health, and PDF endpoints
   memory/             SQLite history and follow-up rewriting
 data/manifest.json    Source URLs, filenames, hashes, report metadata
-evaluation/           Benchmarks, runners, results, reviews, frozen configs
+evaluation/           Evaluation runners, datasets, and navigation guide
+  results/            Saved reports, reviews, and frozen configurations
 ui/                   Streamlit interface and HTTP client
 tests/                Offline and integration tests
 docs/                 Developer and evaluation references
@@ -269,3 +275,14 @@ docker-compose.yml    Local Qdrant service
 
 For CLI retrieval examples, API requests and errors, session storage, and
 follow-up rewriting contracts, see [the developer reference](docs/development.md).
+
+See the [evaluation directory guide](evaluation/README.md) for current and
+historical runners and results. Keep application code in `app/`, presentation
+code in `ui/`, and regression tests in `tests/`.
+
+Local-only files are ignored: `.venv/` holds installed dependencies, `.env` holds
+configuration secrets, `data/raw/` and `data/processed/` hold the corpus, and
+SQLite files hold conversation history. `tmp/` holds runtime logs and process
+IDs; `output/` holds personal exports. Python/tool caches and generated package
+metadata are disposable and must not be committed. Keep saved evaluation evidence
+in `evaluation/results/` so documented results remain traceable.

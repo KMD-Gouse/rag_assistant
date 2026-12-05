@@ -2,6 +2,37 @@
 
 [Back to the project README](../README.md).
 
+## Comparison correctness rules
+
+Currency and scale are separate: `INR million` can be converted to `INR crore`,
+but `USD million` cannot. Monetary comparisons require an explicit INR marker
+(`INR`, `₹`, or `Indian rupees`) and one supported scale in the cited evidence.
+Missing currency, mixed currency, or conflicting scales cause validation to
+withhold the answer. A model-supplied unit cannot establish the source currency.
+This is intentionally INR-only; there is no exchange-rate conversion.
+
+Revenue values must also have an explicit year association. The shared selector
+in `app/generation/values.py` handles simple year-header tables, the ingestion
+format's `Headers: ... | ...` / `Row N: ... | ...` tables, and single-value prose
+that names the year. It checks the full cited chunk, so a short model quote
+cannot hide an incompatible year header. Both model-produced comparison facts
+and the deterministic revenue fallback use this selector.
+
+Rows with several values but no usable headers are rejected, including rows
+whose first value happens to be correct. Uncertain column counts, duplicate
+years, missing cells, and flattened layouts also return no validated value.
+This deliberately trades some answer coverage for fewer unsupported comparisons;
+it is not a general-purpose financial table parser. Non-revenue single-value
+facts retain the existing metadata-based year behaviour when no year is written.
+
+Regression cases are in `tests/test_comparison_evidence.py`. Existing successful
+table fixtures now contain actual year headers rather than assuming the first
+number is the current year. Run the focused checks with:
+
+```powershell
+python -m pytest tests/test_comparison_evidence.py tests/test_comparison_quality.py tests/test_generation.py -q
+```
+
 ## Run retrieval directly
 
 ```powershell

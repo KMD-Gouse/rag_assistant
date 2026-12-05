@@ -10,7 +10,11 @@ from typing import Protocol
 
 from app.config import get_settings
 from app.generation.citations import CitationValidationError, validate_citations
-from app.generation.comparison import calculate_comparison, format_comparison_sentence, _parse_number
+from app.generation.comparison import (
+    calculate_comparison, format_comparison_sentence, _parse_number,
+    inr_scale, INR_MARKER, FOREIGN_MARKER, SCALE,
+)
+from app.generation.values import metric_row_value
 from app.generation.groq import GroqGenerator
 from app.generation.models import AnswerDraft, AnswerResult, ComparableFact, DraftCitation
 from app.generation.excerpts import ExcerptGenerator
@@ -204,7 +208,7 @@ def _canonical_metric(metric: str, definition: str) -> str:
 
 def _canonical_unit(unit: str) -> str:
     text = _norm(unit).replace("₹", "inr ")
-    if any(scale in text for scale in ("crore", "million", "billion")):
+    if inr_scale(unit) is not None:
         return "inr-money"
     if text in {"employee", "employees", "people", "headcount", "number"}:
         return "people"
@@ -214,74 +218,36 @@ def _canonical_unit(unit: str) -> str:
 
 
 def _resolved_fact_unit(fact, lookup) -> str:
-    """Recover a currency scale omitted by the model from the cited chunk.
-
-    Annual-report tables commonly put the scale once in a heading such as
-    ``(₹ in millions)``.  The model can therefore return only ``₹`` for an
-    otherwise valid row.  Treat the trusted evidence chunk as the authority
-    for the missing scale; never invent one when the chunk is ambiguous.
-    """
+    """Resolve monetary units only when the evidence explicitly establishes INR."""
     explicit = fact.unit.strip()
-    point = lookup.get(fact.evidence_id)
-    source = _norm((point.payload or {}).get("text", "")) if point is not None else ""
-    # The report heading is authoritative even when the model supplied a
-    # plausible but wrong scale (for example, crore instead of million).
-    if re.search(r"\bin\s+(?:₹\s*)?crores?\b|\bcrores?\b", source):
-        return "₹ crore"
-    if re.search(r"\bin\s+(?:₹\s*)?millions?\b|\bmillion\s+except\b", source):
-        return "₹ million"
-    if re.search(r"\bin\s+(?:₹\s*)?billions?\b", source):
-        return "₹ billion"
-    if _canonical_unit(explicit) == "inr-money":
-        return explicit
-    return explicit
-
-
-def _nearest_metric_value(fact) -> str | None:
-    """Find the numeric cell nearest the fact's metric/definition label."""
-    quote = fact.supporting_quote
-    lowered = unicodedata.normalize("NFKC", quote).casefold()
-    percent_unit = _canonical_unit(fact.unit) == "percent"
-
-    def valid_numbers(start: int = 0):
-        for match in re.finditer(
-            r"(?<![\w.])[-+]?\d+(?:,\d+)*(?:\.\d+)?%?(?![\w.])", quote[start:],
-        ):
-            parsed = _parse_number(match.group())
-            if parsed is None or (not percent_unit and abs(parsed) < 100):
-                continue
-            if parsed == parsed.to_integral() and 2000 <= parsed <= 2099:
-                continue
-            yield match, parsed
-
-    # Prefer the most specific row label. This handles tables that first list
-    # revenue components and later a "Total revenue from operations" row: a
-    # generic nearest-token check would incorrectly bind the component value.
-    label_phrases = (
-        "total revenue from operations", "total revenues", "revenue from operations",
-        "permanent employees", "employees globally", "operating margin",
+    monetary = (
+        _canonical_metric(fact.metric, fact.definition) == "revenue"
+        or SCALE.search(explicit) or INR_MARKER.search(explicit) or FOREIGN_MARKER.search(explicit)
     )
-    for phrase in label_phrases:
-        positions = [match.end() for match in re.finditer(re.escape(phrase), lowered)]
-        for end in reversed(positions):
-            # NFKC/casefold preserves positions for the report text used here.
-            candidate = next(valid_numbers(end), None)
-            if candidate is not None and candidate[0].start() <= 160:
-                return str(candidate[1])
+    if not monetary:
+        return explicit
+    point = lookup.get(fact.evidence_id)
+    source = (point.payload or {}).get("text", "") if point is not None else ""
+    scales = {match.group(1).casefold() for match in SCALE.finditer(source)}
+    if (not INR_MARKER.search(source) or FOREIGN_MARKER.search(source)
+            or FOREIGN_MARKER.search(explicit) or len(scales) != 1):
+        raise CitationValidationError(
+            "Comparison currency/scale is ambiguous or unsupported; explicit INR evidence is required."
+        )
+    # The source can repair an omitted/wrong scale, but never invent a currency.
+    return "₹ " + scales.pop()
 
-    anchors = {
-        token for token in re.findall(r"[a-z]+", _norm(f"{fact.metric} {fact.definition}"))
-        if len(token) >= 5 and token not in {"consolidated", "operations"}
-    }
-    anchor_positions = [lowered.find(token) for token in anchors if token in lowered]
-    if not anchor_positions:
-        return None
-    anchor = min(position for position in anchor_positions if position >= 0)
-    candidates = []
-    for match, parsed in valid_numbers():
-        distance = min(abs(match.start() - anchor), abs(match.end() - anchor))
-        candidates.append((distance, match.start(), str(parsed)))
-    return min(candidates)[2] if candidates else None
+
+def _metric_row(fact, text: str):
+    metric = _canonical_metric(fact.metric, fact.definition)
+    revenue_labels = (
+        "total revenue from operations", "total revenues in fiscal",
+        "our revenues in fiscal", "revenue from operations",
+    )
+    labels = revenue_labels if metric == "revenue" else (fact.definition, fact.metric)
+    return metric_row_value(
+        text, labels, fact.fiscal_year, require_year=metric == "revenue",
+    )
 
 
 def _remove_joined_note_prefix(value_text: str, evidence_value: str) -> str | None:
@@ -405,9 +371,12 @@ def _validate_comparison_citations(question: str, scope, draft: AnswerDraft, loo
         # value ("22 890,884" became "22,890,884").
         value = _parse_number(fact.value_text)
         quote_numbers = _extract_numbers_from_text(fact.supporting_quote)
-        nearest_value = _nearest_metric_value(fact)
-        if value is not None and str(value) not in quote_numbers and nearest_value is not None:
-            corrected = _remove_joined_note_prefix(fact.value_text, nearest_value)
+        # Read the full cited chunk, so a shortened model quote cannot hide year headers.
+        row = _metric_row(fact, (point.payload or {}).get("text", ""))
+        aligned_value = str(_parse_number(row[1])) if row is not None else None
+        _resolved_fact_unit(fact, lookup)
+        if value is not None and str(value) not in quote_numbers and aligned_value is not None:
+            corrected = _remove_joined_note_prefix(fact.value_text, aligned_value)
             if corrected is not None:
                 fact.value_text = corrected
                 value = _parse_number(corrected)
@@ -416,10 +385,10 @@ def _validate_comparison_citations(question: str, scope, draft: AnswerDraft, loo
                 f"comparable_facts value_text {fact.value_text!r} for {fact.company} "
                 f"not found in evidence {fact.evidence_id}."
             )
-        if nearest_value is None or nearest_value != str(value):
+        if aligned_value is None or aligned_value != str(value):
             raise CitationValidationError(
                 f"comparable_facts value_text {fact.value_text!r} is not the value "
-                f"nearest the requested metric row in evidence {fact.evidence_id}."
+                f"aligned with the requested metric/year in evidence {fact.evidence_id}."
             )
 
         if fact.evidence_id not in {c.evidence_id for c in draft.citations}:
@@ -492,31 +461,15 @@ def _evidence_payload(points) -> tuple[list[dict], dict[str, object]]:
 
 
 def _revenue_row_from_point(point):
-    """Return the current-year company revenue row from trusted report text."""
-    text = (point.payload or {}).get("text", "")
-    lowered = unicodedata.normalize("NFKC", text).casefold()
-    labels = (
-        "total revenue from operations", "total revenues in fiscal",
-        "our revenues in fiscal", "revenue from operations",
+    """Select a revenue value only when its year is explicit in the evidence."""
+    payload = point.payload or {}
+    return metric_row_value(
+        payload.get("text", ""),
+        ("total revenue from operations", "total revenues in fiscal",
+         "our revenues in fiscal", "revenue from operations"),
+        payload.get("fiscal_year", ""),
+        require_year=True,
     )
-    number_pattern = re.compile(r"(?<![\w.])\d+(?:,\d+)*(?:\.\d+)?(?![\w.])")
-    for label in labels:
-        for label_match in reversed(list(re.finditer(re.escape(label), lowered))):
-            after = text[label_match.end():label_match.end() + 180]
-            for number_match in number_pattern.finditer(after):
-                value = _parse_number(number_match.group())
-                if value is None or abs(value) < 100:
-                    continue
-                if value == value.to_integral() and 2000 <= value <= 2099:
-                    continue
-                value_start = label_match.end() + number_match.start()
-                value_end = label_match.end() + number_match.end()
-                quote_start = max(0, label_match.start() - 220)
-                quote_end = min(len(text), max(value_end + 420, quote_start + 650))
-                quote_end = min(quote_end, quote_start + 950)
-                quote = text[quote_start:quote_end].strip()
-                return label, number_match.group(), quote
-    return None
 
 
 def _deterministic_revenue_comparison(question: str, scope, lookup) -> AnswerDraft | None:

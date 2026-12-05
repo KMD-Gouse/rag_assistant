@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-from evaluation.analyze_saved_fusion import evidence_groups, load_jsonl, score
+from evaluation.analyze_saved_fusion import load_jsonl, score
 
 
 STOPWORDS = {

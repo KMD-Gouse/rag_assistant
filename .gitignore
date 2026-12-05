@@ -1,6 +1,11 @@
 # Python virtual environment
 .venv/
 
+# Generated package metadata and build outputs
+*.egg-info/
+build/
+dist/
+
 # Python cache
 __pycache__/
 *.py[cod]
@@ -14,6 +19,7 @@ __pycache__/
 htmlcov/
 .mypy_cache/
 .ruff_cache/
+.uv-cache/
 
 # IDE and operating system
 .vscode/
@@ -37,8 +43,6 @@ data/processed/
 *.sqlite3-journal
 *.sqlite3-wal
 *.sqlite3-shm
-temp.py
 tmp/
-*.egg-info/
 # Local generated documents (including personal resume exports)
 output/
